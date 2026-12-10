@@ -25,7 +25,6 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
     var localHost: String!
     var timer: Timer? = nil
     var appLoaded: Bool = false
-    var pendingTransaction: Transaction? = nil
     var fileDestinationURL: URL?
     var pingCount = 0
     let documentInteractionController = UIDocumentInteractionController()
@@ -210,11 +209,31 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
                        return
                  }
                  print(appleClientSecret)
-                 checkout(planId, withSecret: appleClientSecret)
+                 guard let paymentUUIDString = dict["paymentUUID"], let paymentUUID = UUID(uuidString: paymentUUIDString) else {
+                       handleCheckoutError("Invalid transaction")
+                       return
+                 }
+                 checkout(planId, withSecret: appleClientSecret, withPaymentUUID: paymentUUID)
             case "finishTransaction":
                  print("finishTransaction")
+                 guard let transactionIdString = dict["transactionId"], let transactionId = UInt64(transactionIdString) else {
+                       return
+                 }
                  Task {
-                       await finishTransaction()
+                       let finished = await Checkout.finishTransaction(withId: transactionId)
+                       print("Transaction \(transactionId) finished: \(finished)")
+                 }
+            case "checkUnfinishedTransaction":
+                 guard let paymentUUIDString = dict["paymentUUID"], let paymentUUID = UUID(uuidString: paymentUUIDString) else {
+                       callWeb("window.bsafesNative.unfinishedTransactionWebCall({status: \"none\"})")
+                       return
+                 }
+                 Task { @MainActor in
+                       if let transaction = await Checkout.findUnfinishedTransaction(forPaymentUUID: paymentUUID) {
+                           callWeb("window.bsafesNative.unfinishedTransactionWebCall({status: \"ok\", transaction: \(transactionJSON(transaction))});")
+                       } else {
+                           callWeb("window.bsafesNative.unfinishedTransactionWebCall({status: \"none\"})")
+                       }
                  }
             case "requestReview":
                 StoreKitHelper.displayStoreKit()
@@ -345,32 +364,35 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
         }
     }
     
-    private func checkout(_ productId: String, withSecret secret: String) {
-        let checkout = Checkout(forDelegate: self, forProduct: productId, withSecret: secret)
+    private func checkout(_ productId: String, withSecret secret: String, withPaymentUUID paymentUUID: UUID) {
+        let checkout = Checkout(forDelegate: self, forProduct: productId, withSecret: secret, withPaymentUUID: paymentUUID)
         checkout.purchase()
     }
     
-    func handleCheckoutResult(_ transaction: Transaction?) {
-        var script: String
-        if let transaction {
-            print(transaction)
-            pendingTransaction = transaction
-            let purchaseTime = Int(transaction.purchaseDate.timeIntervalSince1970 * 1000);
-            print(purchaseTime);
-            let sandboxTesting = true
-            let appId = Bundle.main.infoDictionary?["APP_ID"] as? String
-            let bundleId = Bundle.main.infoDictionary?["BUNDLE_ID"] as? String
-            script = "window.bsafesNative.transactionWebCall({status: \"ok\", transaction: { isSandboxTesting: \(sandboxTesting), time: \(purchaseTime), appId:\"\(appId ?? "")\", bundleId:\"\(bundleId ?? "")\",  id:\"\(transaction.id)\", originalId:\"\(transaction.originalID)\"}});"
-
-        } else {
-            script = "window.bsafesNative.transactionWebCall({status: \"error\"})"
-        }
+    private func transactionJSON(_ transaction: Transaction) -> String {
+        let purchaseTime = Int(transaction.purchaseDate.timeIntervalSince1970 * 1000);
+        let sandboxTesting = true
+        let appId = Bundle.main.infoDictionary?["APP_ID"] as? String
+        let bundleId = Bundle.main.infoDictionary?["BUNDLE_ID"] as? String
+        return "{ isSandboxTesting: \(sandboxTesting), time: \(purchaseTime), appId:\"\(appId ?? "")\", bundleId:\"\(bundleId ?? "")\",  id:\"\(transaction.id)\", originalId:\"\(transaction.originalID)\", productId:\"\(transaction.productID)\"}"
+    }
+    
+    private func callWeb(_ script: String) {
         webView.evaluateJavaScript(script) { (result, error) in
            if let result = result {
-                print("Javascript retures: \(result)")
+                print("Javascript returns: \(result)")
            } else if let error = error {
                 print("A javascript error occurred: \(error)")
            }
+        }
+    }
+    
+    func handleCheckoutResult(_ transaction: Transaction?) {
+        if let transaction {
+            print(transaction)
+            callWeb("window.bsafesNative.transactionWebCall({status: \"ok\", transaction: \(transactionJSON(transaction))});")
+        } else {
+            callWeb("window.bsafesNative.transactionWebCall({status: \"error\"})")
         }
     }
     
@@ -385,13 +407,5 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
          }
     }
     
-    @MainActor
-    private func finishTransaction() async {
-        if let pendingTransaction {
-            await pendingTransaction.finish()
-            print("Transaction finished.")
-        }
-    }
-
 }
 
