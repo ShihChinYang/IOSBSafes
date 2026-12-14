@@ -28,10 +28,17 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
     var fileDestinationURL: URL?
     var pingCount = 0
     let documentInteractionController = UIDocumentInteractionController()
-    
+    // Load the web app from a dev server on the LAN instead of the bundled GCDWebServer.
+    // Never true in Release builds.
+
+    let testWith3000 = false
+
+    let devServerURL = "http://192.168.1.141:3000" // "http://192.168.1.141:3060 "http://localhost:3000"
+
     func addWebView() {
         let webViewConfiguration = WKWebViewConfiguration();
-        webViewConfiguration.limitsNavigationsToAppBoundDomains = true;
+        // The dev server's LAN IP isn't an app-bound domain, so lift the restriction while testing.
+        webViewConfiguration.limitsNavigationsToAppBoundDomains = !testWith3000;
         self.webView = WKWebView(frame: .zero, configuration: webViewConfiguration)
         self.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight ]
         self.webView.navigationDelegate = self
@@ -66,7 +73,6 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
         if appLoaded {
             return;
         }
-        let testWith3000 = false
         let url: URL!
         let sandboxTesting = true
         if let webserverPort = Bundle.main.infoDictionary?["WEBSERVER_PORT"] as? String {
@@ -74,8 +80,8 @@ class ViewController: UIViewController, WKNavigationDelegate, WKDownloadDelegate
                 url = URL(string: "http://localhost:\(webserverPort)")!
                 self.localHost = "http://localhost:\(webserverPort)"
             } else {
-                url = URL(string: "http://localhost:3000")!
-                self.localHost = "http://localhost:3000"
+                url = URL(string: devServerURL)!
+                self.localHost = devServerURL
             }
             self.webView.load(URLRequest(url: url))
         } else {
